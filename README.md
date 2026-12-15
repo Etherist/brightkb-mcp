@@ -1,387 +1,402 @@
 # brightkb-mcp
 
+A small stdio Model Context Protocol (MCP) server that exposes a local **BrightKB** knowledge base to MCP-capable agents through one tool: `brightkb_query(question)`.
+
+Agents do not need to know BrightKB's HTTP request format or its JSON-inside-JSON response format.
+
+BrightKB is a retrieval system, not an LLM. It reads only the last user message and keeps no conversation memory. This server sends one self-contained question per call. It does not implement memory, indexing, vector search, web search or agent orchestration. The calling agent supplies context and reasons over the returned material.
+
 [![Tests](https://github.com/Etherist/brightkb-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Etherist/brightkb-mcp/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
-A lightweight, security-conscious stdio Model Context Protocol (MCP) server that exposes a local **BrightKB** knowledge base to MCP-compatible agents through one tool: `brightkb_query(question)`.
+## Contents
 
-The server translates MCP tool calls into BrightKB Chat Completions API requests, normalises the response and preserves available source metadata. Agents do not need to handle BrightKB's HTTP request format or its JSON-inside-JSON response structure.
+- [Requirements](#requirements)
+- [Install on Linux](#install-on-linux)
+- [Install on Windows](#install-on-windows)
+- [Configuration](#configuration)
+- [BrightKB prerequisite](#brightkb-prerequisite)
+- [Run and verify](#run-and-verify)
+- [Connect an MCP client](#connect-an-mcp-client)
+- [Tool response](#tool-response)
+- [Evidence quality](#evidence-quality)
+- [Response size and compression](#response-size-and-compression)
+- [Troubleshooting](#troubleshooting)
+- [Project scope](#project-scope)
+- [Development and tests](#development-and-tests)
+- [Licence](#licence)
 
-BrightKB is a retrieval system, not an LLM. It reads only the last user message and does not maintain conversation memory. Consequently, this server sends one self-contained user message per request and implements no memory, indexing or search of its own. The calling agent supplies context and reasons over the retrieved results.
-
-## Features
-
-- One MCP tool: `brightkb_query(question)`.
-- Standard input/output (stdio) transport.
-- BrightKB Chat Completions API integration.
-- Structured response normalisation.
-- Preservation of returned source metadata and citations.
-- Explicit retrieval status and evidence-quality caveats.
-- Configurable endpoint, model and request timeout.
-- Optional API key authentication.
-- HTTP response-size and content-encoding safeguards.
-- Credential-free error reporting.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A["MCP Client<br/>Hermes / OpenCode / OMP"]
-    B["BrightKB MCP<br/>stdio server"]
-    C["BrightKB API<br/>HTTP Chat Completions"]
-    D["BrightKB Knowledge Base"]
-
-    A <-->|MCP tool call / result| B
-    B -->|HTTP request| C
-    C <--> D
-```
-
-The MCP server is an adapter. Retrieval is performed by BrightKB, while the calling agent remains responsible for interpreting and reasoning over the returned information.
-
-## Project status
-
-BrightKB MCP is an early-stage implementation, version `0.1.0`.
-
-The core adapter, configuration handling, response safeguards, automated tests and example client configurations are implemented. Two live integration tests are optional and require a running BrightKB instance.
-
-A successful test run against mocked responses does not establish that a live BrightKB service is available or that its retrieved information is accurate.
-
-## Installation
-
-Requirements:
+## Requirements
 
 - Python 3.11 or later.
-- Access to a running BrightKB instance.
-- An MCP-compatible client.
+- A running BrightKB service reachable over HTTP or HTTPS.
+- An MCP-compatible client that supports local stdio servers.
+- Git, if installing by cloning the repository.
 
-From the repository directory:
+Dependencies: `mcp>=2.3,<3` and `httpx>=0.28,<1`. The project uses the official MCP Python SDK and its `MCPServer` API.
+
+## Install on Linux
+
+The following instructions suit Ubuntu, Kubuntu and other common Linux distributions with Python 3.11+.
+
+On Debian or Ubuntu-based systems, install prerequisites if needed:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install .
+sudo apt update
+sudo apt install -y git python3 python3-venv python3-pip
 ```
 
-To install the development and test dependencies:
+Clone the repository and install it into an isolated virtual environment:
+
+```bash
+mkdir -p ~/Projects
+cd ~/Projects
+git clone https://github.com/Etherist/brightkb-mcp.git
+cd brightkb-mcp
+
+python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e .
+```
+
+Install test dependencies if you intend to run the test suite:
 
 ```bash
 .venv/bin/python -m pip install -e ".[test]"
 ```
 
-Windows:
-
-```powershell
-py -3 -m venv .venv
-.venv\Scripts\python.exe -m pip install --upgrade pip
-.venv\Scripts\python.exe -m pip install .
-```
-
-## Dependencies
-
-Runtime dependencies:
-
-| Dependency | Version constraint | Purpose |
-|---|---|---|
-| `mcp` | `>=2.3,<3` | Official MCP Python SDK |
-| `httpx` | `>=0.28,<1` | HTTP client |
-
-Test dependencies:
-
-| Dependency | Version constraint | Purpose |
-|---|---|---|
-| `pytest` | `>=8,<10` | Test framework |
-| `pytest-asyncio` | `>=1.0,<2` | Asynchronous test support |
-| `respx` | `>=0.22,<1` | HTTPX request mocking |
-
-The implementation uses the MCP SDK 2.x API, including `MCPServer`.
-
-## Configuration
-
-All configuration variables are optional. Set them in the MCP client's environment block.
-
-| Variable | Default | Description |
-|---|---|---|
-| `BRIGHTKB_BASE_URL` | `http://127.0.0.1:27495/v1` | BrightKB API base URL |
-| `BRIGHTKB_MODEL` | `ika-knowledge-base` | BrightKB model identifier |
-| `BRIGHTKB_TIMEOUT_SECONDS` | `30` | HTTP request timeout in seconds |
-| `BRIGHTKB_API_KEY` | Unset | Optional API key |
-
-The `.env.example` file documents the available variables. The server does not read `.env` files itself; configuration must be supplied by the MCP client or execution environment.
-
-### Configuration rules
-
-- `BRIGHTKB_BASE_URL` must use the `http://` or `https://` scheme.
-- The URL must include a hostname.
-- If a TCP port is specified, it must be between 1 and 65535.
-- Credentials must not be embedded in the URL. Use `BRIGHTKB_API_KEY` instead.
-- `BRIGHTKB_TIMEOUT_SECONDS` must be a positive number.
-
-## One-time prerequisite
-
-BrightKB returns HTTP 403 until its terms have been accepted in the BrightKB application.
-
-Accept the terms through the BrightKB interface before using this MCP server. The server reports this condition and does not attempt to bypass it.
-
-## Run and verify
-
-### Check BrightKB availability
-
-If BrightKB is running locally:
-
-```bash
-curl -fsS http://127.0.0.1:27495/v1/models
-```
-
-The command should return a successful HTTP response. A connection failure indicates that BrightKB is not reachable at the configured endpoint.
-
-### Run the MCP server
-
-The MCP client starts the server as a stdio process:
+Manual server start:
 
 ```bash
 .venv/bin/python -m brightkb_mcp
 ```
 
-Alternatively:
+Normally, the MCP client starts and manages the server process. Do not run a separate manual instance for the same client configuration unless required for diagnosis.
 
-```bash
-.venv/bin/brightkb-mcp
+## Install on Windows
+
+These instructions use Windows 10/11 and PowerShell.
+
+### 1. Install Python and Git
+
+Install Python 3.11 or later and Git for Windows. Ensure the Python Launcher (`py`) is available. Check:
+
+```powershell
+py --version
+git --version
 ```
 
-Standard output is reserved for MCP protocol communication. Application logs are written to standard error.
+### 2. Clone the repository
 
-### Run automated tests
+```powershell
+New-Item -ItemType Directory -Force "$HOME\Projects" | Out-Null
+Set-Location "$HOME\Projects"
 
-Install test dependencies:
-
-```bash
-.venv/bin/python -m pip install -e ".[test]"
+git clone https://github.com/Etherist/brightkb-mcp.git
+Set-Location .\brightkb-mcp
 ```
 
-Run the mocked and protocol test suite:
+### 3. Create the virtual environment and install
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -e .
+```
+
+Install test dependencies if required:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
+```
+
+PowerShell activation is not required. Calling the virtual environment's Python executable directly avoids changing the machine's PowerShell execution policy.
+
+Manual server start:
+
+```powershell
+.\.venv\Scripts\python.exe -m brightkb_mcp
+```
+
+Normally, the MCP client starts and manages the server process.
+
+## Configuration
+
+All variables are optional. Set them in the MCP client's environment block, or export them in the shell before starting the server.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `BRIGHTKB_BASE_URL` | `http://127.0.0.1:27495/v1` | BrightKB API base URL |
+| `BRIGHTKB_MODEL` | `ika-knowledge-base` | Model identifier sent to BrightKB |
+| `BRIGHTKB_TIMEOUT_SECONDS` | `30` | HTTP request timeout in seconds |
+| `BRIGHTKB_API_KEY` | Unset | Optional bearer token; when unset, no Authorization header is sent |
+
+`.env.example` documents the variables for reference. The server does **not** load `.env` files itself. Configure values in the MCP client's `env` or `environment` block, or export them in the process environment.
+
+Configuration validation:
+
+- `BRIGHTKB_BASE_URL` must use `http://` or `https://` and include a host.
+- If a port is specified, it must be a valid TCP port from 1 to 65535.
+- Do not embed credentials in the URL. Use `BRIGHTKB_API_KEY` instead.
+- `BRIGHTKB_TIMEOUT_SECONDS` must be a positive number.
+
+Only set `BRIGHTKB_API_KEY` if your BrightKB setup requires an Authorization bearer header.
+
+## BrightKB prerequisite
+
+BrightKB returns HTTP 403 until its terms have been accepted in the BrightKB application. Complete that one-time acceptance in the application before using this MCP server. The MCP server reports the 403 condition; it does not attempt to bypass the prerequisite.
+
+## Run and verify
+
+Check that BrightKB is reachable and exposes the expected model.
+
+Linux:
+
+```bash
+curl -sS http://127.0.0.1:27495/v1/models
+```
+
+Windows PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:27495/v1/models"
+```
+
+The expected model identifier is `ika-knowledge-base`, unless `BRIGHTKB_MODEL` has been changed.
+
+Run the automated tests from the repository directory.
+
+Linux:
 
 ```bash
 .venv/bin/python -m pytest -q
 ```
 
-These tests do not require a running BrightKB service.
+Windows PowerShell:
 
-### Run live integration tests
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
 
-Live integration tests require a reachable BrightKB instance and an appropriate test question:
+These tests use mocked HTTP responses and protocol-level checks. They do not require a running BrightKB instance.
+
+Live integration tests are opt-in and require a reachable BrightKB service plus a question the knowledge base is expected to answer.
+
+Linux:
 
 ```bash
 BRIGHTKB_INTEGRATION=1 \
-BRIGHTKB_TEST_QUESTION="<a question BrightKB can answer>" \
+BRIGHTKB_TEST_QUESTION="A question you know BrightKB can answer" \
 .venv/bin/python -m pytest -m integration -v -s
 ```
 
-Live integration tests are separate from the normal mocked test suite. A skipped integration test has not verified live service behaviour.
+Windows PowerShell:
 
-## The MCP tool
-
-The server exposes one tool:
-
-```python
-brightkb_query(question: str)
+```powershell
+$env:BRIGHTKB_INTEGRATION = "1"
+$env:BRIGHTKB_TEST_QUESTION = "A question you know BrightKB can answer"
+.\.venv\Scripts\python.exe -m pytest -m integration -v -s
 ```
 
-It returns structured content, also mirrored as JSON text for clients that do not consume structured output.
+The live round-trip test is skipped unless `BRIGHTKB_INTEGRATION=1` and `BRIGHTKB_TEST_QUESTION` are set. The question is not defaulted because each BrightKB knowledge base contains user-specific material.
 
-### Response fields
+## Connect an MCP client
 
-| Field | Meaning |
-|---|---|
-| `status` | `found`, `not_found` or `unknown`, derived only from BrightKB's boolean `found` value. |
-| `caveats` | Plain-language warnings about retrieval and evidence limitations. |
-| `question` | The question sent to BrightKB, when returned. |
-| `found` | BrightKB's original retrieval indicator. |
-| `matched_topic` | BrightKB's topic-match information, when returned. |
-| `message` | BrightKB's response message, when returned. |
-| `summary` | BrightKB's summary, when returned. |
-| `answer` | BrightKB's answer, when returned. |
-| `facts` | Facts returned by BrightKB, including their original citations. |
-| `products` | Products in BrightKB's inner JSON response, when returned. |
-| `concept_map_url` | Concept map URL, when returned. |
-| `notes` | User-authored standing instructions, not independently established knowledge. |
-| `other_fields` | Additional fields from BrightKB's inner JSON, preserved as-is. |
-| `api_sources` | Top-level API `sources`, when returned. |
-| `api_products` | Top-level API `products`, when returned. |
+The examples below show executable paths for each operating system. Use the absolute path to the repository on the machine running the MCP client.
 
-Top-level `api_products` is kept separate from inner-JSON `products` to avoid ambiguity.
-
-### Retrieval status and evidence quality
-
-The `status` field reflects BrightKB's retrieval indicator. It does not independently assess the accuracy or relevance of the retrieved information.
-
-The following distinctions are important:
-
-- **Retrieved:** BrightKB returned information.
-- **Supported:** An identifiable source provides relevant support for a statement.
-- **Verified:** A claim has been independently checked against an appropriate source.
-
-A successful retrieval does not establish that the answer is accurate, current, relevant or independently verified.
-
-The response includes caveats where appropriate:
-
-- `found=false` means BrightKB did not indicate a successful retrieval.
-- A false or empty `matched_topic` does not establish an exact topic match.
-- `notes` are user-authored standing instructions, not knowledge-base evidence.
-- Citations are preserved as returned; the MCP server does not independently validate them.
-
-## Error handling
-
-Failures are returned as MCP tool errors (`isError: true`) with short, credential-free messages.
-
-Supported error categories include:
-
-- Connection refused.
-- Request timeout.
-- HTTP 401: authentication failure.
-- HTTP 403: BrightKB terms not accepted.
-- Other HTTP errors: status code only, without response-body disclosure.
-- Non-JSON response.
-- Unexpected completion structure.
-- Malformed inner JSON, without exposing raw content.
-- Oversized response.
-- Unexpected content encoding.
-
-The server does not expose API credentials or raw error response bodies in its error messages.
-
-## Response size and compression safeguards
-
-The server enforces a maximum response size of **10 MiB** on the raw HTTP response body.
-
-Compression is explicitly disabled:
-
-- Requests send `Accept-Encoding: identity`.
-- Responses with `Content-Encoding: identity` or no content-encoding header are accepted.
-- Responses using `gzip`, `deflate`, `br` or another content encoding are rejected.
-
-The response-size limit is enforced while streaming raw response bytes, before the response body is fully buffered.
-
-The 10 MiB limit applies to raw response bytes. JSON parsing and Python object allocation require additional memory, so this is not a guarantee of a strict 10 MiB peak process-memory limit.
-
-## Connect your agents
-
-The examples in `examples/` are configuration snippets to merge into existing client configurations. They are not intended to replace complete configuration files.
-
-Back up existing configurations first. Replace `/ABSOLUTE/PATH/TO` with the absolute path to this repository.
+The files in [`examples/`](examples/) are snippets to merge into existing configuration. Back up the existing file first. Do not replace it or remove other MCP server entries.
 
 ### Hermes Agent
 
-Example: `examples/hermes-config.yaml`
+Add the `brightkb` entry under the existing `mcp_servers:` key.
 
-Merge the `mcp_servers` entry into:
+Typical locations:
 
-```text
-~/.hermes/config.yaml
+- Linux: `~/.hermes/config.yaml`
+- Windows: `%USERPROFILE%\.hermes\config.yaml`
+
+Linux example:
+
+```yaml
+mcp_servers:
+  brightkb:
+    command: "/home/USER/Projects/brightkb-mcp/.venv/bin/python"
+    args: ["-m", "brightkb_mcp"]
+    env:
+      BRIGHTKB_BASE_URL: "http://127.0.0.1:27495/v1"
+      BRIGHTKB_MODEL: "ika-knowledge-base"
+      BRIGHTKB_TIMEOUT_SECONDS: "30"
 ```
 
-Hermes passes a stdio server the environment variables listed in its configuration, along with its safe baseline. Keep the required `BRIGHTKB_*` variables in the server's environment block.
+Windows example:
+
+```yaml
+mcp_servers:
+  brightkb:
+    command: 'C:\Users\USER\Projects\brightkb-mcp\.venv\Scripts\python.exe'
+    args: ["-m", "brightkb_mcp"]
+    env:
+      BRIGHTKB_BASE_URL: "http://127.0.0.1:27495/v1"
+      BRIGHTKB_MODEL: "ika-knowledge-base"
+      BRIGHTKB_TIMEOUT_SECONDS: "30"
+```
+
+Replace `USER` and the paths with the actual account name and repository location. Hermes passes a stdio server the environment variables explicitly listed in its `env` block, together with its safe baseline environment. Keep the `BRIGHTKB_*` settings in that block. Add `BRIGHTKB_API_KEY` only if required.
 
 ### OpenCode
 
-Example: `examples/opencode.json`
+Merge the `brightkb` object into the existing `mcp` object. Preserve other MCP entries and settings.
 
-Merge the `mcp` entry into the relevant OpenCode configuration file.
+Linux example:
 
-Useful commands for checking the configured server include:
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "brightkb": {
+      "type": "local",
+      "command": [
+        "/home/USER/Projects/brightkb-mcp/.venv/bin/python",
+        "-m",
+        "brightkb_mcp"
+      ],
+      "enabled": true,
+      "environment": {
+        "BRIGHTKB_BASE_URL": "http://127.0.0.1:27495/v1",
+        "BRIGHTKB_MODEL": "ika-knowledge-base",
+        "BRIGHTKB_TIMEOUT_SECONDS": "30"
+      }
+    }
+  }
+}
+```
 
-```bash
+Windows example:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "brightkb": {
+      "type": "local",
+      "command": [
+        "C:\\Users\\USER\\Projects\\brightkb-mcp\\.venv\\Scripts\\python.exe",
+        "-m",
+        "brightkb_mcp"
+      ],
+      "enabled": true,
+      "environment": {
+        "BRIGHTKB_BASE_URL": "http://127.0.0.1:27495/v1",
+        "BRIGHTKB_MODEL": "ika-knowledge-base",
+        "BRIGHTKB_TIMEOUT_SECONDS": "30"
+      }
+    }
+  }
+}
+```
+
+Replace `USER` and the path with the actual repository location. If the MCP client runs on a different machine from BrightKB, `127.0.0.1` refers to the client machine; use the reachable BrightKB host instead.
+
+Check the OpenCode MCP configuration with:
+
+```text
 opencode mcp list
-opencode mcp debug <name>
+opencode mcp debug brightkb
 ```
 
 ### OMP (oh-my-pi)
 
-Upstream OMP documentation describes MCP support through `mcpServers` in:
+Upstream OMP documentation describes MCP configuration through `mcpServers` in `~/.omp/agent/mcp.json` or `.omp/mcp.json`. This project's OMP configuration has **not been verified against a specific installed OMP version**. No OMP configuration is supplied. Check the documentation and `/mcp` command for the installed version before configuring it.
+
+## Tool response
+
+The server exposes one read-only MCP tool:
 
 ```text
-~/.omp/agent/mcp.json
+brightkb_query(question: str)
 ```
 
-or:
+The question should be focused and self-contained. Include the subject explicitly; do not rely on pronouns such as "it" or references such as "as above". Narrow questions generally produce more useful retrieval results.
 
-```text
-.omp/mcp.json
-```
+The tool returns structured content and also mirrors it as JSON text for clients that do not consume structured output.
 
-This configuration has not been verified against every installed OMP version. No OMP configuration example is shipped. Check the documentation and `/mcp` command for the installed version before configuring the server.
+| Field | Meaning |
+|---|---|
+| `status` | `found`, `not_found` or `unknown`, derived only from BrightKB's boolean `found` value. |
+| `caveats` | Warnings about retrieval and interpretation, including the absence of independent verification. |
+| `question`, `found`, `matched_topic`, `message`, `summary`, `answer`, `facts`, `products`, `concept_map_url`, `notes` | Fields copied from BrightKB's inner JSON when present. Citations within `facts` are preserved. |
+| `other_fields` | Additional fields in BrightKB's inner JSON, preserved without discarding them. |
+| `api_sources`, `api_products` | Top-level API `sources` and `products`, kept separate from similarly named inner fields. |
 
-## Security considerations
+Failures are returned as MCP tool errors with short, credential-free messages. Error categories include connection failure, timeout, HTTP errors, non-JSON responses, unexpected response structures, malformed inner JSON, oversized responses and unsupported content encodings.
 
-- The server uses a local BrightKB endpoint by default.
-- HTTPS is supported through the configured base URL.
-- Credentials must be supplied separately from the endpoint URL.
-- HTTP errors do not expose response bodies.
-- The server enforces a raw response-size limit.
-- Compressed HTTP responses are rejected.
-- The server does not bypass BrightKB's terms acceptance requirement.
-- The server does not independently verify retrieved facts or source authenticity.
+## Evidence quality
 
-Users should ensure that their BrightKB endpoint and MCP client environment are appropriately secured.
+A successful API response means BrightKB returned a response. It does not establish that the retrieved material is relevant, accurate, current or authoritative.
+
+- **Retrieved**: BrightKB returned the material.
+- **Supported**: an identifiable source in the returned material provides relevant support.
+- **Verified**: the claim has been independently checked against an appropriate source.
+
+The MCP server preserves BrightKB's citations and metadata. It does not independently validate source authenticity, citation integrity, relevance or currency.
+
+The `found` field is BrightKB's own signal. `not_found` means BrightKB did not report a hit; it is not evidence that the information does not exist. A `notes` field contains user-authored standing instructions, not knowledge.
+
+## Response size and compression
+
+The server enforces a hard limit of **10 MiB** on the raw HTTP response body.
+
+- Requests send `Accept-Encoding: identity`.
+- Responses with no `Content-Encoding` header or with `Content-Encoding: identity` are accepted.
+- Responses using gzip, deflate, Brotli (`br`) or another content encoding are rejected.
+- The response is streamed and the raw byte count is checked before each chunk is appended.
+
+The limit applies to raw response bytes. JSON parsing and Python object allocation require additional memory; the implementation does not claim a strict 10 MiB peak-process-memory limit.
 
 ## Troubleshooting
 
-| Symptom | Possible cause | Action |
-|---|---|---|
-| Connection refused | BrightKB is not running or is unreachable | Check the BrightKB service and `BRIGHTKB_BASE_URL`. |
-| HTTP 403 | BrightKB terms have not been accepted | Accept the terms in the BrightKB application. |
-| HTTP 401 | Authentication failure | Check `BRIGHTKB_API_KEY` and the service's authentication configuration. |
-| Request timeout | BrightKB is slow or unreachable | Check service availability and adjust `BRIGHTKB_TIMEOUT_SECONDS` if appropriate. |
-| MCP server does not start | Invalid configuration or missing dependencies | Check the environment and install the project dependencies. |
-| MCP protocol errors | Non-protocol output written to stdout | Ensure application logs are written to stderr. |
-| Response rejected | Response exceeds the size limit or uses unsupported encoding | Check the BrightKB API response configuration. |
+| Symptom | Likely cause or action |
+|---|---|
+| Connection refused | Confirm BrightKB is running, the host and port are correct, and the MCP client can reach the configured URL. |
+| HTTP 403 | Accept BrightKB's terms in the BrightKB application. |
+| HTTP 401 | Check whether the BrightKB instance requires `BRIGHTKB_API_KEY`. |
+| Model not found | Check `BRIGHTKB_MODEL` against the model IDs returned by `/v1/models`. |
+| MCP server does not start | Check the absolute Python executable path, virtual environment and package installation. |
+| MCP client cannot see the tool | Check the client's MCP configuration, restart or reload the client, and inspect its MCP diagnostics. |
+| No useful result | Submit a narrower, self-contained question and inspect `status`, `matched_topic`, citations and caveats. |
+
+Use the full path to `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on Linux. Do not rely on virtual-environment activation inside an MCP client configuration.
 
 ## Project scope
 
-BrightKB MCP is deliberately limited to acting as an adapter between an MCP client and the BrightKB API.
+This project is deliberately a small adapter. It does not provide:
 
-The following capabilities are outside its scope:
+- Conversation memory or session state.
+- Knowledge ingestion, indexing or vector databases.
+- Independent search or web browsing.
+- Agent orchestration or multi-agent workflows.
+- A gateway, graphical interface or user management layer.
 
-- Conversation memory.
-- Session state.
-- Knowledge-base indexing.
-- Vector search.
-- Additional databases.
-- Web search.
-- Agent orchestration.
-- API gateways.
-- User interfaces.
+## Development and tests
 
-These responsibilities belong to BrightKB or the calling agent, not this MCP adapter.
+Install the package and test dependencies:
 
-## Repository structure
+Linux:
 
-```text
-brightkb-mcp/
-├── .github/
-│   └── workflows/
-│       └── tests.yml
-├── docs/
-│   ├── architecture.md
-│   ├── evidence-quality.md
-│   └── troubleshooting.md
-├── examples/
-│   ├── hermes-config.yaml
-│   └── opencode.json
-├── src/
-│   └── brightkb_mcp/
-│       ├── __init__.py
-│       ├── __main__.py
-│       ├── brightkb.py
-│       └── server.py
-├── tests/
-├── .env.example
-├── .gitignore
-├── CONTRIBUTING.md
-├── LICENSE
-├── pyproject.toml
-├── README.md
-└── SECURITY.md
+```bash
+.venv/bin/python -m pip install -e ".[test]"
+.venv/bin/python -m pytest -q
 ```
+
+Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[test]"
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+The test suite uses `pytest`, `pytest-asyncio` and `respx`. Live BrightKB tests are marked `integration` and are opt-in; see [Run and verify](#run-and-verify).
 
 ## Licence
 
