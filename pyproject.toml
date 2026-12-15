@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brightkb-mcp"
+version = "0.1.0"
+description = "Minimal stdio MCP server exposing a local BrightKB knowledge base as one tool, brightkb_query."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp>=2.3,<3",
+    "httpx>=0.28,<1",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=1.0,<2",
+    "respx>=0.22,<1",
+]
+
+[project.scripts]
+brightkb-mcp = "brightkb_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+    "integration: needs a real BrightKB at BRIGHTKB_BASE_URL (set BRIGHTKB_INTEGRATION=1)",
+]

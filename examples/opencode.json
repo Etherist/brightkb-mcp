@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "brightkb": {
+      "type": "local",
+      "command": ["/ABSOLUTE/PATH/TO/brightkb-mcp/.venv/bin/python", "-m", "brightkb_mcp"],
+      "enabled": true,
+      "environment": {
+        "BRIGHTKB_BASE_URL": "http://127.0.0.1:27495/v1",
+        "BRIGHTKB_MODEL": "ika-knowledge-base",
+        "BRIGHTKB_TIMEOUT_SECONDS": "30"
+      }
+    }
+  }
+}

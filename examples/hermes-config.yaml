@@ -1,0 +1,14 @@
+# MERGE this block into ~/.hermes/config.yaml under your existing `mcp_servers:` key.
+# Do not replace the file. Back it up first:  cp ~/.hermes/config.yaml ~/.hermes/config.yaml.bak
+# Hermes passes stdio servers only the env listed here plus a safe baseline, so the
+# BRIGHTKB_* settings must live in `env`.
+# Windows: command is  C:\path\to\brightkb-mcp\.venv\Scripts\python.exe
+mcp_servers:
+  brightkb:
+    command: "/ABSOLUTE/PATH/TO/brightkb-mcp/.venv/bin/python"
+    args: ["-m", "brightkb_mcp"]
+    env:
+      BRIGHTKB_BASE_URL: "http://127.0.0.1:27495/v1"
+      BRIGHTKB_MODEL: "ika-knowledge-base"
+      BRIGHTKB_TIMEOUT_SECONDS: "30"
+      # BRIGHTKB_API_KEY: "any-non-empty-value"   # only if your setup wants a bearer header

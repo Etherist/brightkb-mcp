@@ -1,0 +1,26 @@
+
+# Local files
+.directory
+brightkb-mcp.zip
+
+# KDE
+.directory
+
+# Original distribution archive
+brightkb-mcp.zip
+
+# Python build artifacts
+build/
+dist/
+*.egg-info/
+
+# Python test artifacts
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
