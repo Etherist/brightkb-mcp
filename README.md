@@ -10,8 +10,25 @@ BrightKB is a retrieval system, not an LLM. It reads only the last user message 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 
+## Architecture
+
+```mermaid
+flowchart LR
+    A["MCP Client<br/>Hermes / OpenCode / OMP"]
+    B["BrightKB MCP<br/>stdio server"]
+    C["BrightKB API<br/>HTTP Chat Completions"]
+    D["BrightKB Knowledge Base"]
+
+    A <-->|"MCP tool call / result"| B
+    B -->|"HTTP request"| C
+    C <--> D
+```
+
+The MCP server is an adapter. BrightKB performs retrieval; the calling agent remains responsible for interpreting and reasoning over the returned information.
+
 ## Contents
 
+- [Architecture](#architecture)
 - [Requirements](#requirements)
 - [Install on Linux](#install-on-linux)
 - [Install on Windows](#install-on-windows)
