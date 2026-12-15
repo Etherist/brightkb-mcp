@@ -3,6 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
+license = "MIT"
 name = "brightkb-mcp"
 version = "0.1.0"
 description = "Minimal stdio MCP server exposing a local BrightKB knowledge base as one tool, brightkb_query."

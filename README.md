@@ -104,6 +104,16 @@ servers. Replace `/ABSOLUTE/PATH/TO` with this directory.
   `~/.omp/agent/mcp.json` (or `.omp/mcp.json`), but this was **not verified against your installed
   version**, so no config is shipped. Check your version's `/mcp` command and docs first.
 
+## Licence
+
+This project is licensed under the **MIT License**. See [LICENSE](LICENSE) for the
+full licence text.
+
+Copyright (c) 2026 Perspicacious Solutions Pty Ltd.
+
+The MIT License permits use, copying, modification, distribution, sublicensing and sale,
+subject to the conditions in the licence. It is provided without warranty.
+
 ## Scope
 
 Deliberately out of scope: conversation memory, session state, indexing, vector search, extra
