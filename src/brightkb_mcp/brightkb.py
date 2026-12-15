@@ -12,6 +12,7 @@ import logging
 import os
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -20,6 +21,8 @@ log = logging.getLogger("brightkb_mcp")
 DEFAULT_BASE_URL = "http://127.0.0.1:27495/v1"
 DEFAULT_MODEL = "ika-knowledge-base"
 DEFAULT_TIMEOUT = 30.0
+# Hard cap on response body size to prevent memory exhaustion (10 MiB).
+MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 SNIPPET_CHARS = 500
 
 # Inner-JSON fields the spec asks us to preserve at the top level of the result.
@@ -41,12 +44,20 @@ class BrightKBError(Exception):
     """A failure whose message is safe to show to the calling agent."""
 
 
+class ConfigError(BrightKBError):
+    """Configuration error (invalid URL, timeout, etc.)."""
+
+
 @dataclass(frozen=True)
 class Config:
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
     timeout: float = DEFAULT_TIMEOUT
     api_key: str = ""
+
+    def __post_init__(self) -> None:
+        # Validate base_url on direct construction.
+        _validate_base_url(self.base_url)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Config:
@@ -55,13 +66,16 @@ class Config:
         try:
             timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT
         except ValueError:
-            raise ValueError(
+            raise ConfigError(
                 f"BRIGHTKB_TIMEOUT_SECONDS must be a number, got {raw_timeout!r}"
             ) from None
         if timeout <= 0:
-            raise ValueError("BRIGHTKB_TIMEOUT_SECONDS must be greater than 0")
+            raise ConfigError("BRIGHTKB_TIMEOUT_SECONDS must be greater than 0")
+        base_url = (env.get("BRIGHTKB_BASE_URL", "").strip() or DEFAULT_BASE_URL).rstrip("/")
+        # Validate URL scheme, host, port and credentials.
+        _validate_base_url(base_url)
         return cls(
-            base_url=(env.get("BRIGHTKB_BASE_URL", "").strip() or DEFAULT_BASE_URL).rstrip("/"),
+            base_url=base_url,
             model=env.get("BRIGHTKB_MODEL", "").strip() or DEFAULT_MODEL,
             timeout=timeout,
             api_key=env.get("BRIGHTKB_API_KEY", "").strip(),
@@ -71,8 +85,44 @@ class Config:
     def origin(self) -> str:
         """scheme://host:port only, for error messages (drops any userinfo/path)."""
         u = httpx.URL(self.base_url)
-        port = f":{u.port}" if u.port else ""
-        return f"{u.scheme}://{u.host}{port}"
+        host = u.host
+        # IPv6 addresses must be bracketed in origin.
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = f":{u.port}" if u.port is not None else ""
+        return f"{u.scheme}://{host}{port}"
+
+
+def _validate_base_url(base_url: str) -> None:
+    """Validate base URL scheme, host, port and credentials. Raises ConfigError on failure."""
+    try:
+        parsed = urlparse(base_url)
+    except ValueError as exc:
+        raise ConfigError(
+            f"BRIGHTKB_BASE_URL is malformed: {exc}"
+        ) from None
+    if parsed.scheme not in ("http", "https"):
+        raise ConfigError(
+            f"BRIGHTKB_BASE_URL must use http or https scheme, got {parsed.scheme!r}"
+        )
+    if not parsed.netloc:
+        raise ConfigError("BRIGHTKB_BASE_URL must include a host")
+    # Reject URLs with embedded credentials (use BRIGHTKB_API_KEY instead).
+    if parsed.username or parsed.password:
+        raise ConfigError(
+            "BRIGHTKB_BASE_URL must not contain credentials; use BRIGHTKB_API_KEY"
+        )
+    # Validate port by accessing parsed.port (raises ValueError for invalid ports).
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ConfigError(
+            f"BRIGHTKB_BASE_URL contains an invalid port: {exc}"
+        ) from None
+    if parsed.port is not None and (parsed.port < 1 or parsed.port > 65535):
+        raise ConfigError(
+            f"BRIGHTKB_BASE_URL port must be in range 1-65535, got {parsed.port}"
+        )
 
 
 def _snippet(text: str) -> str:
@@ -83,7 +133,11 @@ def _snippet(text: str) -> str:
 
 
 def _headers(cfg: Config) -> dict[str, str]:
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Accept-Encoding": "identity",
+    }
     if cfg.api_key:
         headers["Authorization"] = f"Bearer {cfg.api_key}"
     return headers
@@ -96,11 +150,68 @@ async def _post(cfg: Config, question: str) -> httpx.Response:
         "stream": False,
         "response_format": {"type": "json_object"},
     }
+    # Use granular timeouts: connect, read, write, pool.
+    timeout = httpx.Timeout(
+        connect=cfg.timeout,
+        read=cfg.timeout,
+        write=cfg.timeout,
+        pool=cfg.timeout,
+    )
     try:
-        async with httpx.AsyncClient(timeout=cfg.timeout) as client:
-            return await client.post(
-                f"{cfg.base_url}/chat/completions", json=payload, headers=_headers(cfg)
-            )
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            # Use streaming to enforce response size limit on actual raw bytes received.
+            # Request identity encoding to disable compression.
+            async with client.stream(
+                "POST",
+                f"{cfg.base_url}/chat/completions",
+                json=payload,
+                headers=_headers(cfg),
+            ) as resp:
+                # Check HTTP status before reading body.
+                if resp.status_code == 401:
+                    raise BrightKBError(
+                        "BrightKB returned HTTP 401. Authentication failed: check BRIGHTKB_API_KEY."
+                    )
+                if resp.status_code == 403:
+                    raise BrightKBError(
+                        "BrightKB returned HTTP 403. BrightKB requires its terms to be accepted in its own "
+                        "application interface before the API will answer. Open the BrightKB app, accept "
+                        "the terms, then retry. This server does not and cannot bypass that step."
+                    )
+                if resp.status_code >= 400:
+                    raise BrightKBError(
+                        f"BrightKB returned HTTP {resp.status_code}."
+                    )
+
+                # Validate Content-Encoding: we only accept identity (no compression).
+                content_encoding = resp.headers.get("content-encoding")
+                if content_encoding and content_encoding.lower() != "identity":
+                    raise BrightKBError(
+                        f"BrightKB returned unexpected Content-Encoding: {content_encoding}. "
+                        "This server only accepts identity encoding."
+                    )
+
+                # Read response body in raw chunks, enforcing MAX_RESPONSE_BYTES on raw bytes.
+                body = bytearray()
+                total_bytes = 0
+                async for chunk in resp.aiter_raw():
+                    chunk_len = len(chunk)
+                    total_bytes += chunk_len
+                    if total_bytes > MAX_RESPONSE_BYTES:
+                        # Stop reading; the async context manager will close the connection.
+                        raise BrightKBError(
+                            f"BrightKB response exceeds maximum allowed size ({MAX_RESPONSE_BYTES} bytes)."
+                        )
+                    body.extend(chunk)
+
+                # Construct a new Response object with the buffered body for downstream use.
+                # This mimics the non-streaming Response interface expected by extract_content.
+                return httpx.Response(
+                    status_code=resp.status_code,
+                    headers=resp.headers,
+                    content=bytes(body),
+                    request=resp.request,
+                )
     except httpx.ConnectError:
         raise BrightKBError(
             f"Cannot connect to BrightKB at {cfg.origin}. Check that BrightKB is running "
@@ -117,17 +228,10 @@ async def _post(cfg: Config, question: str) -> httpx.Response:
         ) from None
 
 
+# Status checking is now performed in _post() during streaming to avoid buffering
+# error responses. This function is kept for backward compatibility but is a no-op.
 def _check_status(resp: httpx.Response) -> None:
-    if resp.status_code == 403:
-        raise BrightKBError(
-            "BrightKB returned HTTP 403. BrightKB requires its terms to be accepted in its own "
-            "application interface before the API will answer. Open the BrightKB app, accept "
-            "the terms, then retry. This server does not and cannot bypass that step."
-        )
-    if resp.status_code >= 400:
-        raise BrightKBError(
-            f"BrightKB returned HTTP {resp.status_code}. Response body: {_snippet(resp.text)!r}"
-        )
+    pass
 
 
 def extract_content(resp: httpx.Response) -> tuple[dict[str, Any], Any, Any]:
@@ -136,13 +240,12 @@ def extract_content(resp: httpx.Response) -> tuple[dict[str, Any], Any, Any]:
         body = resp.json()
     except ValueError:
         raise BrightKBError(
-            "BrightKB returned a non-JSON HTTP body. "
-            f"Body (truncated): {_snippet(resp.text)!r}"
+            "BrightKB returned a non-JSON HTTP body."
         ) from None
     if not isinstance(body, dict):
         raise BrightKBError(
             f"Unexpected Chat Completions response: top level is {type(body).__name__}, "
-            f"expected an object. Body (truncated): {_snippet(resp.text)!r}"
+            "expected an object."
         )
 
     try:
@@ -150,7 +253,7 @@ def extract_content(resp: httpx.Response) -> tuple[dict[str, Any], Any, Any]:
     except (KeyError, IndexError, TypeError):
         raise BrightKBError(
             "Unexpected Chat Completions response structure: choices[0].message.content is "
-            f"missing. Top-level keys: {sorted(body)}. Body (truncated): {_snippet(resp.text)!r}"
+            f"missing. Top-level keys: {sorted(body)}."
         ) from None
     if not isinstance(content, str):
         raise BrightKBError(
@@ -162,13 +265,11 @@ def extract_content(resp: httpx.Response) -> tuple[dict[str, Any], Any, Any]:
         inner = json.loads(content)
     except json.JSONDecodeError as exc:
         raise BrightKBError(
-            f"BrightKB returned malformed JSON in choices[0].message.content ({exc}). "
-            f"Raw content (truncated): {_snippet(content)!r}"
+            f"BrightKB returned malformed JSON in choices[0].message.content ({exc})."
         ) from None
     if not isinstance(inner, dict):
         raise BrightKBError(
-            f"BrightKB content parsed as JSON {type(inner).__name__}, expected an object. "
-            f"Raw content (truncated): {_snippet(content)!r}"
+            f"BrightKB content parsed as JSON {type(inner).__name__}, expected an object."
         )
     return inner, body.get("sources"), body.get("products")
 

@@ -33,6 +33,13 @@ uses) and `httpx>=0.28,<1`.
 
 `.env.example` documents these; the server does not read `.env` files itself.
 
+### Configuration rules
+
+- `BRIGHTKB_BASE_URL` must use `http://` or `https://` scheme (no `ftp`, `file`, etc.).
+- `BRIGHTKB_BASE_URL` must include a host (e.g. `http://localhost:27495/v1`).
+- `BRIGHTKB_BASE_URL` must specify a valid TCP port (1–65535) if a port is given.
+- Credentials must not be embedded in `BRIGHTKB_BASE_URL`; use `BRIGHTKB_API_KEY` instead.
+- `BRIGHTKB_TIMEOUT_SECONDS` must be a positive number (seconds).
 ## One-time prerequisite
 
 BrightKB returns HTTP 403 until its terms are accepted **in the BrightKB application**. This server
@@ -67,9 +74,22 @@ that ignore structured output):
 | `api_sources`, `api_products` | The response's **top-level** `sources` / `products` (named apart because the inner JSON also has `products`). Omitted if not returned. |
 
 Failures are returned as MCP tool errors (`isError: true`) with a short, credential-free message:
-connection refused, timeout, HTTP 403 (terms not accepted), other HTTP errors (status plus a
-truncated body), non-JSON body, unexpected completion structure, malformed inner JSON (with a
-truncated raw snippet), and empty question.
+connection refused, timeout, HTTP 401 (authentication failed), HTTP 403 (terms not accepted),
+other HTTP errors (status only, no response body), non-JSON body, unexpected completion structure,
+malformed inner JSON (without raw content), oversized response, unexpected content encoding,
+## Response size and compression
+
+The server enforces a hard limit of **10 MiB** on the raw HTTP response body.
+
+Compression is explicitly disabled:
+- The request sends `Accept-Encoding: identity`.
+- Only responses with `Content-Encoding: identity` or no `Content-Encoding` header are accepted.
+- Responses with `Content-Encoding: gzip`, `deflate`, `br`, or any other encoding are rejected.
+
+The 10 MiB limit applies to the **raw response bytes received**, before any decompression would occur. This prevents decompression bombs and bounds peak memory usage during streaming.
+
+Note: JSON parsing and Python object allocation will require additional memory beyond the 10 MiB response buffer. The server does not claim a strict 10 MiB peak-process-memory guarantee.
+
 
 ## Connect your agents
 

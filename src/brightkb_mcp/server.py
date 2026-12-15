@@ -60,7 +60,7 @@ def main() -> None:
     )
     try:
         cfg = brightkb.Config.from_env()
-    except ValueError as exc:
+    except brightkb.ConfigError as exc:
         print(f"brightkb-mcp configuration error: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
     log.info("starting brightkb-mcp (model=%s, base=%s)", cfg.model, cfg.origin)
