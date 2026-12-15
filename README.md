@@ -1,5 +1,9 @@
 # brightkb-mcp
 
+[![Tests](https://github.com/Etherist/brightkb-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Etherist/brightkb-mcp/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+
 A small stdio MCP server that exposes a local **BrightKB** knowledge base to MCP-capable agents
 through one tool: `brightkb_query(question)`. Agents never see BrightKB's HTTP request shape or its
 JSON-inside-JSON response format.
